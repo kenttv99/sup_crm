@@ -599,12 +599,28 @@ async def sync_topic_status_from_ticket(
     topic: object,
     ticket_status: str,
 ) -> None:
-    await _try_rename_forum_topic(
-        bot,
-        support_chat_id,
-        int(topic.topic_id),
-        _topic_name_from_topic(topic, ticket_status),
-    )
+    """Rename the topic for the ticket status; never break the caller's DB work."""
+    try:
+        renamed = await _try_rename_forum_topic(
+            bot,
+            support_chat_id,
+            int(topic.topic_id),
+            _topic_name_from_topic(topic, ticket_status),
+        )
+    except Exception as exc:  # noqa: BLE001 - status sync must not abort the flow
+        logger.warning(
+            "Cannot rename topic %s for status %s: %s",
+            getattr(topic, "topic_id", "?"),
+            ticket_status,
+            exc,
+        )
+        return
+    if not renamed:
+        logger.warning(
+            "Topic %s is missing while syncing status %s",
+            getattr(topic, "topic_id", "?"),
+            ticket_status,
+        )
 
 
 def topic_close_keyboard(

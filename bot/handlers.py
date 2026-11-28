@@ -7,7 +7,12 @@ import logging
 from typing import Iterable, Optional
 
 from aiogram import Bot, F, Router
-from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
+from aiogram.exceptions import (
+    TelegramAPIError,
+    TelegramBadRequest,
+    TelegramForbiddenError,
+    TelegramRetryAfter,
+)
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import (
     CallbackQuery,
@@ -157,8 +162,8 @@ async def forward_private_message(
         settings.support_chat_id,
         copied.message_id,
     )
-    await mark_user_message_delivered(bot, message)
     await _on_user_message_forwarded(bot, settings, user_id, topic)
+    await mark_user_message_delivered(bot, message)
 
 
 @router.edited_message(F.chat.type == "private")
@@ -1317,7 +1322,7 @@ async def react_to_message(
             message_id=message_id,
             reaction=[ReactionTypeEmoji(emoji=emoji)],
         )
-    except (TelegramBadRequest, TelegramForbiddenError) as exc:
+    except TelegramAPIError as exc:
         logger.info(
             "Cannot set reaction %s on message %s: %s",
             emoji,
@@ -1342,14 +1347,18 @@ async def _on_user_message_forwarded(
     user_id: int,
     topic: object,
 ) -> None:
+    was_waiting = False
     async with open_database_session() as session:
         ticket = await repositories.get_active_ticket_by_user(session, user_id)
         if ticket is None:
             return
         now = datetime.now(timezone.utc)
         fields: dict = {"last_user_msg_at": now}
-        if ticket.status == TICKET_WAITING_USER:
+        was_waiting = ticket.status == TICKET_WAITING_USER
+        if was_waiting:
             fields["status"] = TICKET_IN_PROGRESS
+        await repositories.update_ticket(session, ticket, **fields)
+        if was_waiting:
             await repositories.record_ticket_event(
                 session,
                 ticket_id=int(ticket.id),
@@ -1359,10 +1368,18 @@ async def _on_user_message_forwarded(
                 old_value=TICKET_WAITING_USER,
                 new_value=TICKET_IN_PROGRESS,
             )
+            logger.info(
+                "Ticket #%s back to in_progress after client message",
+                ticket.id,
+            )
+
+    if was_waiting:
+        try:
             await sync_topic_status_from_ticket(
                 bot, settings.support_chat_id, topic, TICKET_IN_PROGRESS
             )
-        await repositories.update_ticket(session, ticket, **fields)
+        except Exception as exc:  # noqa: BLE001 - the DB status is already saved
+            logger.warning("Cannot sync topic status after client message: %s", exc)
 
 
 async def _on_operator_message_sent(
