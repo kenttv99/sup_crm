@@ -886,6 +886,9 @@ async def send_macro_command(
         if not is_open_topic(topic):
             await message.answer(msg("operator_closed_reply"))
             return
+        if not await _is_ticket_taken(session, int(topic.user_id)):
+            await message.answer(msg("operator_needs_take"))
+            return
 
         sent = await _deliver_to_user(
             bot,
@@ -935,6 +938,9 @@ async def forward_support_topic_message(
             return
         if not is_open_topic(topic):
             await message.reply(msg("operator_closed_reply"))
+            return
+        if not await _is_ticket_taken(session, int(topic.user_id)):
+            await message.reply(msg("operator_needs_take"))
             return
 
         sent = await _deliver_to_user(bot, settings, topic, message)
@@ -1380,6 +1386,12 @@ async def _on_user_message_forwarded(
             )
         except Exception as exc:  # noqa: BLE001 - the DB status is already saved
             logger.warning("Cannot sync topic status after client message: %s", exc)
+
+
+async def _is_ticket_taken(session: object, user_id: int) -> bool:
+    """An operator may reply to the client only after taking the ticket."""
+    ticket = await repositories.get_active_ticket_by_user(session, user_id)
+    return ticket is not None and getattr(ticket, "status", TICKET_NEW) != TICKET_NEW
 
 
 async def _on_operator_message_sent(
