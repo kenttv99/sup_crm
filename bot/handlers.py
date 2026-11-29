@@ -1405,26 +1405,30 @@ async def _on_operator_message_sent(
     if ticket is None:
         return
     now = datetime.now(timezone.utc)
+    old_status = getattr(ticket, "status", TICKET_NEW)
     fields: dict = {"last_operator_msg_at": now}
     if ticket.first_response_at is None:
         fields["first_response_at"] = now
     if ticket.assigned_operator_id is None:
         fields["assigned_operator_id"] = operator_id
-    if ticket.status == TICKET_NEW:
-        fields["status"] = TICKET_IN_PROGRESS
-        await repositories.record_ticket_event(
-            session,
-            ticket_id=int(ticket.id),
-            actor_type="operator",
-            actor_id=operator_id,
-            event_type="status_changed",
-            old_value=TICKET_NEW,
-            new_value=TICKET_IN_PROGRESS,
-        )
-        await sync_topic_status_from_ticket(
-            bot, support_chat_id, topic, TICKET_IN_PROGRESS
-        )
+    goes_waiting = old_status in (TICKET_NEW, TICKET_IN_PROGRESS)
+    if goes_waiting:
+        fields["status"] = TICKET_WAITING_USER
     await repositories.update_ticket(session, ticket, **fields)
+    if not goes_waiting:
+        return
+    await repositories.record_ticket_event(
+        session,
+        ticket_id=int(ticket.id),
+        actor_type="operator",
+        actor_id=operator_id,
+        event_type="status_changed",
+        old_value=old_status,
+        new_value=TICKET_WAITING_USER,
+    )
+    await sync_topic_status_from_ticket(
+        bot, support_chat_id, topic, TICKET_WAITING_USER
+    )
 
 
 async def _assign_ticket(
@@ -1455,6 +1459,33 @@ async def _assign_ticket(
     if old_status == TICKET_NEW:
         await sync_topic_status_from_ticket(
             bot, support_chat_id, topic, TICKET_IN_PROGRESS
+        )
+    await _refresh_header_take_button(bot, support_chat_id, topic, int(ticket.id))
+
+
+async def _refresh_header_take_button(
+    bot: Bot,
+    support_chat_id: int,
+    topic: object,
+    ticket_id: int,
+) -> None:
+    """Replace the take button with the close button on the topic header."""
+    header_id = getattr(topic, "header_message_id", None)
+    if header_id is None:
+        return
+    try:
+        await bot.edit_message_reply_markup(
+            chat_id=support_chat_id,
+            message_id=int(header_id),
+            reply_markup=topic_close_keyboard(
+                int(topic.topic_id), ticket_id=ticket_id, assigned=True
+            ),
+        )
+    except TelegramBadRequest as exc:
+        logger.info(
+            "Cannot refresh header keyboard for topic %s: %s",
+            getattr(topic, "topic_id", "?"),
+            exc,
         )
 
 
