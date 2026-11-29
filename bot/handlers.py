@@ -544,7 +544,12 @@ async def take_ticket_command(
         await _assign_ticket(
             session, bot, settings.support_chat_id, topic, ticket, operator_id
         )
-    await message.answer(f"Обращение #{ticket.id} закреплено за оператором {operator_id}.")
+    await send_topic_status_message(
+        bot,
+        settings,
+        int(topic.topic_id),
+        msg("operator_took_ticket", **operator_card(message.from_user)),
+    )
 
 
 @router.message(F.chat.id, Command("assign"))
