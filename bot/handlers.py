@@ -226,7 +226,9 @@ async def reopen_private_support_topic_callback(
         int(topic.topic_id),
         msg("user_reopened_topic"),
     )
-    await send_welcome_message(callback.message)
+    await send_welcome_message(
+        callback.message, username=callback.from_user.username
+    )
 
 
 @router.callback_query(lambda cb: bool(cb.data and cb.data.startswith(CSAT_CALLBACK_PREFIX)))
@@ -1065,11 +1067,21 @@ def _operator_denial_reason(
     return None
 
 
-async def send_welcome_message(message: Message) -> None:
-    await message.answer(
-        welcome_text(message.from_user.username if message.from_user else None),
-        parse_mode="HTML",
-    )
+async def send_welcome_message(
+    message: Message,
+    *,
+    username: Optional[str] = None,
+) -> None:
+    """Send the welcome text, optionally with an explicit client username.
+
+    On a reopened ticket the message comes from the bot, so its from_user is the
+    bot itself and must never be used for the mention.
+    """
+    if username is None:
+        author = message.from_user
+        if author is not None and not author.is_bot:
+            username = author.username
+    await message.answer(welcome_text(username), parse_mode="HTML")
 
 
 def welcome_text(username: Optional[str]) -> str:
